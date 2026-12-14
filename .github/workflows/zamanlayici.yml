@@ -1,0 +1,24 @@
+name: Zamanlayıcı
+
+# GitHub'ın saatli tetiklemesi güvenilmez (yoğunlukta çalışmaları atlıyor). Bu iş ~6 saat açık kalır,
+# güncelleme saatlerinde 'PiccoloBet günlük'ü kendisi başlatır ve süresi dolunca kendini yeniler.
+on:
+  schedule:
+    - cron: "7 * * * *"      # yedek: zincir koparsa yeniden kurar (çalışan varsa hemen çıkar)
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  zamanla:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: scripts }
+      - run: python3 scripts/zamanlayici.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

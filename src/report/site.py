@@ -302,6 +302,16 @@ def editor_html() -> str:
     return head + summ + "".join(blocks)
 
 
+def _safe(fn, *args, empty: bool = False) -> str:
+    """Bir sekmede çıkan hata tüm sayfayı (ve 6 saatlik güncellemeyi) durdurmasın: sekmeye kısa bir not yazılır."""
+    try:
+        return fn(*args)
+    except Exception:
+        import logging
+        logging.getLogger("site").exception("%s oluşturulamadı", fn.__name__)
+        return "" if empty else "<p class='muted'>Bu bölüm şu an hazırlanamadı; bir sonraki güncellemede tekrar denenecek.</p>"
+
+
 def sportoto_html() -> str:
     """Güncel Spor Toto programı: bizim 1/0/2 olasılıklarımız, halkın oynama yüzdesi, tek ve çifte önerisi."""
     from src.fetch.sportoto import load_program
@@ -311,6 +321,9 @@ def sportoto_html() -> str:
     lab = {"1": "1", "X": "0", "2": "2"}
     has = p["p1"].notna()
     # en belirsiz 4 maça çifte (en olası iki sonuç), diğerlerine tek
+    for c in ("p1", "pX", "p2"):   # yeni programda henüz tahmin yoksa sütunlar boş (object) gelir
+        p[c] = pd.to_numeric(p[c], errors="coerce")
+    has = p["p1"].notna()
     p["pmax"] = p[["p1", "pX", "p2"]].max(axis=1)
     doubles = set(p[has].nsmallest(4, "pmax")["match_no"])
     rows, single_prob, combo_prob = [], 1.0, 1.0
@@ -518,9 +531,9 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
                     f"görmediği dönemde (2025-26) {te['n']:,} seçimde <b>{_p1(te['hit'])}</b>. Günde ortalama {al['per_day']:.1f} seçim. "
                     "Oranlar düşüktür (çoğu 1.05–1.20); bazı çifte şans seçeneklerinin oranı bültende kapalı olabilir.</p>").replace(",", ".")
     sections = [
-        ("kupon", "🎟️ Kuponlar", coupons_html(day)),
-        ("toto", "🎯 Spor Toto", sportoto_html()),
-        ("editor", "✍️ " + E((load_config().get("editor", {}) or {}).get("ad", "Editör")), editor_html()),
+        ("kupon", "🎟️ Kuponlar", _safe(coupons_html, day)),
+        ("toto", "🎯 Spor Toto", _safe(sportoto_html)),
+        ("editor", "✍️ " + E((load_config().get("editor", {}) or {}).get("ad", "Editör")), _safe(editor_html)),
         ("banko", "✅ Banko", bk_lead + _table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], bk_rows)),
         ("guvenli", "🛡️ Güvenli Seçimler",
          "<p class='lead'>Riski en düşük, tutma olasılığı en yüksek seçimler (tüm bahis türleri + korner). "
@@ -547,8 +560,8 @@ def build(day: str | None = None, notes: list[str] | None = None, write_index: b
          "en olası %10'luk dilimde ~%4. Liste dönüş olasılığına göre sıralı.</p>"
          + _table(["Saat", "Maç", "1/2", "2/1", "1/0", "2/0", "0/0", "Skor"], hf_rows)),
         ("tum", "📋 Tüm Maçlar", _table(["Saat", "Maç", "Skor", "Her bahis türünde en olası seçim"], all_rows, "wide")),
-        ("dun", "🕘 Dün", yesterday_html(day)),
-        ("perf", "📊 Performans", perf_html()),
+        ("dun", "🕘 Dün", _safe(yesterday_html, day)),
+        ("perf", "📊 Performans", _safe(perf_html)),
     ]
     tabs = "".join(f"<a href='#{k}' data-t='{k}'>{t}</a>" for k, t, _ in sections)
     body = "".join(f"<section id='{k}'><h2>{t}</h2>{c}</section>" for k, t, c in sections)
@@ -589,7 +602,7 @@ footer{{color:var(--muted);font-size:12px;max-width:1100px;margin:auto;padding:0
 .tk-live{{color:#d64545;font-weight:600}}.tk-st{{color:var(--muted)}}.tk-p{{color:var(--muted)}}.tk-ok{{color:#1f9d55}}.tk-no{{color:#d64545}}
 @media (prefers-reduced-motion:reduce){{.tk-track{{animation:none}}.tk{{overflow-x:auto}}}}
 </style></head><body>
-{ticker_html(day)}
+{_safe(ticker_html, day, empty=True)}
 <header><h1>⚽ PiccoloBet</h1><div class="day">Günün tahminleri — {dd}</div><div class="sub">{n_match} maç · güncellendi {now} (İstanbul) · olasılıklar garanti değildir</div>{note_html}</header>
 <nav><div>{tabs}</div></nav><main>{body}</main>
 <footer><span class='mk hit'>✓</span> tuttu · <span class='mk miss'>✗</span> tutmadı · ⏳ sonuç bekleniyor · ↷ ertelendi. Skorlar ve üstteki şerit maç saatlerinde (13:30–01:30) saatte bir güncellenir;
