@@ -1,8 +1,9 @@
 """Günün kuponları — modelin en güvendiği tahminlerden.
 
-  surpriz  : 6 maç; 6+ gol / İY-MS 1/2, 2/1 / iki yarıda KG Var seçeneklerinden her maçta en olası olan
-  guvenli  : 2–3 maç, toplam oran 1.50–1.65, tutma olasılığı en yüksek
-  karisik  : maç sayısı serbest, toplam oran 8–10, tutma olasılığı en yüksek (tam arama / knapsack)
+  guvenli  : Banko Kuponu — Banko kuralına uyan en olası 2–3 seçim (oran hedefi yok; kullanıcı isteği 16 Ara 2026).
+             Canlı 6–15 Ara 2026: banko tekli %93 tuttu; eski 1.50 kuponu (≥%70, uyum şartı yok) 2/7.
+  karisik  : maç sayısı serbest, toplam oran 8–10, tutma olasılığı en yüksek (tam arama / knapsack); yalnız uyumlu seçimler
+  (surpriz : 16 Ara 2026'da kaldırıldı — milyonluk oranlı sistem kuponu hiç tutmadı, beklentisi de ~%1'di)
   korner   : 4 maç, her maçta en olası toplam korner seçeneği
 
 Yalnızca başlamamış maçlar kullanılır. Bir kuponun herhangi bir maçı başladıysa kupon donar, sonraki
@@ -28,7 +29,7 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS coupons (
     id TEXT PRIMARY KEY, date TEXT, type TEXT, legs TEXT, total_odds REAL, est_prob REAL, created_at TEXT)"""
 
 TYPES = {
-    "guvenli": "🛡️ 1.50 Kuponu",
+    "guvenli": "🛡️ Banko Kuponu",
     "karisik": "🎯 Karışık 8–10 Oran",
     "korner": "🚩 Korner Kuponu (4 maç)",
     "surpriz": "🎲 Sürpriz 6 Maç — sistem 3-4-5-6",
@@ -39,7 +40,9 @@ def _cfg():
     c = load_config().get("kuponlar", {}) or {}
     return {"g_min": c.get("guvenli_min_oran", 1.50), "g_max": c.get("guvenli_max_oran", 1.65),
             "k_min": c.get("karisik_min_oran", 8.0), "k_max": c.get("karisik_max_oran", 10.0),
-            "k_min_prob": c.get("karisik_min_olasilik", 0.30), "k_max_legs": c.get("karisik_max_mac", 12)}
+            "k_min_prob": c.get("karisik_min_olasilik", 0.30), "k_max_legs": c.get("karisik_max_mac", 12),
+            "g_min_prob": c.get("guvenli_min_olasilik", 0.80), "max_spread": c.get("max_model_farki", 0.08),
+            "g_max_legs": c.get("guvenli_max_mac", 3)}
 
 
 def _ensure():
@@ -51,7 +54,7 @@ def _now_utc() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
 
 
-def pool(day: str, now_utc: str | None = None) -> pd.DataFrame:
+def pool(day: str, now_utc: str | None = None, require_odds: bool = True) -> pd.DataFrame:
     """Başlamamış maçların, oranı bültende açık tüm seçenekleri (ana bahisler + özel bahisler)."""
     now_utc = now_utc or _now_utc()
     eng = engine()
@@ -62,39 +65,41 @@ def pool(day: str, now_utc: str | None = None) -> pd.DataFrame:
                        s.prob, s.odds, 'S' AS src FROM special_predictions s JOIN fixtures f USING(fixture_id)
                        WHERE f.date=:d""", eng, params={"d": day})
     d = pd.concat([p, s], ignore_index=True)
-    d = d[d["odds"].notna() & (d["odds"] > 1.01) & (d["kickoff_utc"] > now_utc)]
+    d = d[d["kickoff_utc"] > now_utc]
+    if require_odds:
+        d = d[d["odds"].notna() & (d["odds"] > 1.01)]
+    m = d[["p_dc", "p_odds", "p_sim"]]
+    d["spread"] = m.max(axis=1) - m.min(axis=1)   # üç modelin farkı (özel bahislerde yok -> NaN)
     return d
 
 
 def _legs(rows) -> list[dict]:
     return [{"fixture_id": r["fixture_id"], "time": r["time"], "kickoff_utc": r["kickoff_utc"], "home": r["home"],
              "away": r["away"], "league": r["league"], "market": r["market"], "outcome": r["outcome"],
-             "odds": round(float(r["odds"]), 2), "prob": round(float(r["prob"]), 4), "src": r["src"]}
+             "odds": round(float(r["odds"]), 2) if pd.notna(r["odds"]) and r["odds"] > 1.01 else None,
+             "prob": round(float(r["prob"]), 4), "src": r["src"]}
             for r in sorted(rows, key=lambda r: (r["time"], r["home"]))]
 
 
 def build_guvenli(d: pd.DataFrame, c) -> list[dict] | None:
-    cand = d[(d["src"] == "P") | (d["market"] == "KORNER")]
-    cand = cand[cand["prob"] >= 0.70].sort_values("prob", ascending=False).groupby("fixture_id").head(3)
-    recs = cand.to_dict("records")
-    best = None
-    for k in (2, 3):
-        for combo in itertools.combinations(recs, k):
-            if len({r["fixture_id"] for r in combo}) < k:
-                continue
-            o = float(np.prod([r["odds"] for r in combo]))
-            if not (c["g_min"] <= o <= c["g_max"]):
-                continue
-            pr = float(np.prod([r["prob"] for r in combo]))
-            if best is None or (pr, -o) > best[0]:
-                best = ((pr, -o), combo)
-    return _legs(best[1]) if best else None
+    """Banko Kuponu: yalnız Banko kuralına uyan seçimler (olasılık >= banko.min_prob, üç model uyumlu, MS hariç;
+    canlıda tekli %93 tuttu). Her maçtan 1 seçim, en olası g_max_legs (varsayılan 3) seçim; en az 2. Oran hedefi yok."""
+    from src.models import banko
+    cand = d[(d["src"] == "P")].copy()
+    if cand.empty:
+        return None
+    cand = cand[banko.mask(cand)]
+    if cand["fixture_id"].nunique() < 2:
+        return None
+    best = cand.loc[cand.groupby("fixture_id")["prob"].idxmax()].sort_values("prob", ascending=False).head(c["g_max_legs"])
+    return _legs(best.to_dict("records"))
 
 
 def build_karisik(d: pd.DataFrame, c) -> list[dict] | None:
     """max Σlog p  öyle ki  log(8) <= Σlog o <= log(10); her maçtan en fazla 1 seçim (0.01'lik log-oran kovaları)."""
     cand = d[d["prob"] >= c["k_min_prob"]]
     cand = cand[(cand["market"] != "KORNER") | (cand["prob"] >= 0.60)]   # korner modeli düşük olasılıkta zayıf
+    cand = cand[(cand["src"] != "P") | (cand["spread"] <= c["max_spread"])]   # ana bahiste yalnız üç modelin uyumlu olduğu
     lo, hi = math.log(c["k_min"]), math.log(c["k_max"])
     B = int(hi / 0.01) + 2
     NEG = -1e18
@@ -163,9 +168,13 @@ def build(day: str, now_utc: str | None = None):
     now_utc = now_utc or _now_utc()
     c = _cfg()
     d = pool(day, now_utc)
+    d_all = pool(day, now_utc, require_odds=False)   # Banko Kuponu: oranı bültende kapalı banko seçimler de
     exist = pd.read_sql("SELECT * FROM coupons WHERE date=:d", engine(), params={"d": day}).set_index("type")
-    builders = {"guvenli": lambda: build_guvenli(d, c), "karisik": lambda: build_karisik(d, c),
-                "korner": lambda: build_korner(d), "surpriz": lambda: build_surpriz(d)}
+    builders = {"guvenli": lambda: build_guvenli(d_all, c), "karisik": lambda: build_karisik(d, c),
+                "korner": lambda: build_korner(d)}
+    for t in exist.index.difference(list(builders)):   # kaldırılan kupon türü (sürpriz): başlamadıysa sil
+        if not any(l["kickoff_utc"] <= now_utc for l in json.loads(exist.loc[t, "legs"])):
+            execute("DELETE FROM coupons WHERE id=:id", {"id": f"{day}-{t}"})
     ts = datetime.now().isoformat(timespec="seconds")
     for t, fn in builders.items():
         if t in exist.index:
@@ -180,7 +189,7 @@ def build(day: str, now_utc: str | None = None):
         execute("""INSERT OR REPLACE INTO coupons (id, date, type, legs, total_odds, est_prob, created_at)
                    VALUES (:id,:d,:t,:l,:o,:p,:c)""",
                 {"id": f"{day}-{t}", "d": day, "t": t, "l": json.dumps(legs, ensure_ascii=False),
-                 "o": float(np.prod([l["odds"] for l in legs])),
+                 "o": float(np.prod([l["odds"] for l in legs if l["odds"]])),   # oranı kapalı seçim hariç
                  "p": p_at_least([l["prob"] for l in legs], 3) if t == "surpriz" else float(np.prod([l["prob"] for l in legs])),
                  "c": ts})
     log.info("Kuponlar güncellendi: %s", day)

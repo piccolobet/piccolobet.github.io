@@ -412,7 +412,9 @@ def coupons_html(day: str, compact: bool = False) -> str:
     if not compact:
         out.append("<p class='lead'>Modelin en güvendiği tahminlerden kurulan günün kuponları. Yalnızca başlamamış maçlar kullanılır; "
                    "kupondaki bir maç başlayınca kupon donar ve sonraki güncellemelerde değişmez. Tahmini tutma = maç olasılıklarının "
-                   "çarpımı. Oranlar Nesine bülteninden.</p>")
+                   "çarpımı. Oranlar Nesine bülteninden. <b>Banko Kuponu</b> yalnız Banko kuralına uyan "
+                   "(olasılık ≥%88, üç model aynı şeyi söylüyor, maç sonucu hariç) en olası 2–3 seçimden kurulur; oran düşüktür "
+                   "ama canlıda bu seçimlerin %93'ü tuttu. Uygun seçim yoksa o gün Banko Kuponu çıkmaz.</p>")
     for r in df.itertuples():
         legs = json.loads(r.legs)
         st, hits = C.status(legs, r.type)
@@ -426,19 +428,21 @@ def coupons_html(day: str, compact: bool = False) -> str:
         if r.type == "surpriz":
             info = f"en az 3 maçın tutma olasılığı <b>{_p1(p) if p >= .001 else '%0.1’den az'}</b>"
         else:
-            info = f"toplam oran <b>{_tl(r.total_odds)}</b> · tahmini tutma <b>{ptxt}</b>"
+            closed = sum(1 for l in legs if not l.get("odds"))
+            info = f"toplam oran <b>{_tl(r.total_odds)}</b>" + (f" <small class='muted'>({closed} maçın oranı bültende kapalı; "
+                    f"Nesine neredeyse kesin gördüğü bahsi açmaz)</small>" if closed else "") + f" · tahmini tutma <b>{ptxt}</b>"
         out.append(f"<div class='cp'><div class='cph'><b>{title}</b> · {len(legs)} maç · {info} · {badge}</div>")
         rows = []
         for l, h in zip(legs, hits):
             oc = l["outcome"].replace("X", "0") if l["market"] == "IYMS" else l["outcome"]
             rows.append([E(l["time"]), f"<b>{E(l['home'])} – {E(l['away'])}</b><br><small>{E(l['league'])}</small>",
                          MK.get(l["market"], l["market"]), f"<b>{E(oc)}</b>", _p(l["prob"]) if l["prob"] >= .1 else _p1(l["prob"]),
-                         _o(l["odds"]), _mark(None if h == "E" else h, None, "ERT" if h == "E" else None)])
+                         _o(l["odds"]) if l.get("odds") else "<small class='muted'>kapalı</small>", _mark(None if h == "E" else h, None, "ERT" if h == "E" else None)])
         out.append(_table(["Saat", "Maç", "Bahis", "Seçim", "Olasılık", "Oran", "Sonuç"], rows) + "</div>")
     if not compact:
-        out.append("<p class='muted'><small>🛡️ 1.50: 2–3 maç, oran 1.50–1.65 · 🎯 Karışık: oran 8–10, maç sayısı serbest, tutma olasılığı "
-                   "en yüksek kombinasyon · 🚩 Korner: 4 maçta en olası korner seçeneği · 🎲 Sürpriz: 6+ gol / İY-MS 1/2, 2/1 / iki yarıda "
-                   "KG seçeneklerinden 6 maç. Kuponlar garanti değildir; maç sayısı arttıkça tutma olasılığı hızla düşer.</small></p>")
+        out.append("<p class='muted'><small>🛡️ Banko Kuponu: Banko kuralına uyan en olası 2–3 seçim, oran hedefi yok · 🎯 Karışık: oran 8–10, "
+                   "yalnız üç modelin uyumlu olduğu seçimler, tutma olasılığı en yüksek kombinasyon · 🚩 Korner: 4 maçta en olası korner "
+                   "seçeneği. Kuponlar garanti değildir; maç sayısı arttıkça tutma olasılığı hızla düşer.</small></p>")
     return "".join(out)
 
 

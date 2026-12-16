@@ -19,7 +19,7 @@ LIMIT = 345 * 60            # bir zamanlayıcı en fazla bu kadar çalışır (i
 HEALTHY_AGE = 340           # dk: bundan genç başka zamanlayıcı varsa o sağlıklıdır, bu çıkar
 WINDOW = timedelta(minutes=25)
 RUN_HOURS = (0, 6, 12, 18)                     # tam çalışma (yeni tahminler)
-REFRESH_HOURS = tuple(range(13, 24)) + (0, 1)  # :30'da yalnız sonuç + sayfa
+REFRESH_HOURS = tuple(range(7, 12)) + tuple(range(13, 24)) + (0, 1)  # :30'da yalnız sonuç + sayfa (07:30–01:30)
 DAILY = "daily.yml"
 SELF = "zamanlayici.yml"
 

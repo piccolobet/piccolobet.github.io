@@ -49,12 +49,12 @@ veri_toplama:                  # geçmiş verisi olmayan ligler: tahmin yok, yal
   min_mac: 300                 # bu kadar sonuçlu maç birikince lig değerlendirmeye alınabilir
 
 kuponlar:                      # günün 4 kuponu
-  guvenli_min_oran: 1.50
-  guvenli_max_oran: 1.65       # 1.50'yi fazla geçmesin
   karisik_min_oran: 8
   karisik_max_oran: 10
   karisik_min_olasilik: 0.30   # karışık kupona girecek seçimin en düşük olasılığı
   karisik_max_mac: 12
+  guvenli_max_mac: 3           # Banko Kuponu: Banko kuralına uyan en olası en fazla 3 seçim (oran hedefi yok)
+  max_model_farki: 0.08        # kuponlarda üç modelin (Dixon-Coles, oran, benzer oran) en fazla farkı
 
 uefa:                          # Şampiyonlar / Avrupa / Konferans Ligi — ligler arası Elo modeli
   elo_max_age_days: 150        # takımın Elo puanı bundan eskiyse maça tahmin yapılmaz

@@ -10,6 +10,8 @@ from __future__ import annotations
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import re
+
 import pandas as pd
 import requests
 
@@ -42,7 +44,15 @@ SCORE_ORDER = [(1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2), (4, 0), (4, 1), (
                (2, 4), (3, 4), (0, 5), (1, 5)]
 EXCLUDE = ("kupa", "kadın", "kadin", "u19", "u21", "u23", "gençler", "genc", "playoff", "play-off", "serie c",
            "özel", "ozel", "next gen", "rfef", "federasyon", "ulusal", "güney", "kuzey", "elit", "slb",
-           "efl kupası", "hazırlık", "dostluk")
+           "efl kupası", "hazırlık", "dostluk", "gelişim", "gelisim", "primavera", "u20", "u18", "u17", "rezerv",
+           "3. federasyon")
+# Gençlik / rezerv / kadın takımları: A takımıyla karıştırılmasın (ör. "Lecce U20 - Como U20" Serie A sanılıyordu).
+# "Willem II" gibi gerçek adlar yüzünden yalnız "II" elenmez.
+YOUTH_RE = re.compile(r"\bU\s?-?(1[5-9]|2[0-3])\b|\b(kadın|kadin|women|ladies|reserves?|rezerv)\b|\s(B|W|K|\(K\)|\(W\))$", re.I)
+
+
+def is_youth(*names: str) -> bool:
+    return any(YOUTH_RE.search((n or "").strip()) for n in names)
 
 
 def _current_teams() -> dict[str, list[str]]:
@@ -77,7 +87,7 @@ def parse_bulletin(js: dict, day: str | None = None) -> tuple[pd.DataFrame, pd.D
         if e.get("TYPE") != 1 or "HN" not in e:  # TYPE 1 = futbol
             continue
         lname, cc = lnames.get(e.get("LC"), ("", ""))
-        if any(x in lname.lower() for x in EXCLUDE):
+        if any(x in lname.lower() for x in EXCLUDE) or is_youth(e["HN"], e["AN"]):
             continue
         ko = datetime.fromtimestamp(e["ESD"] / 1000, tz)
         d = ko.strftime("%Y-%m-%d")
@@ -242,3 +252,23 @@ def fetch_today(day: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
 if __name__ == "__main__":
     fx, od = fetch_today()
     print(fx[["league", "time", "home", "away", "home_fd", "away_fd"]].to_string())
+
+
+def purge_youth() -> int:
+    """Daha önce A takımı sanılarak kaydedilmiş gençlik/rezerv/kadın maçlarını ve tahminlerini sil;
+    bu maçları içeren bugünkü/gelecek kuponlar silinir (bir sonraki çalışmada yeniden kurulur)."""
+    from src.db import execute
+    fx = pd.read_sql("SELECT fixture_id, date, home, away FROM fixtures", engine())
+    bad = fx[[is_youth(h, a) for h, a in zip(fx["home"], fx["away"])]]
+    if bad.empty:
+        return 0
+    today = datetime.now(ZoneInfo(load_config()["timezone"])).strftime("%Y-%m-%d")
+    cp = pd.read_sql("SELECT id, legs FROM coupons WHERE date >= :d", engine(), params={"d": today})
+    for r in cp.itertuples():
+        if any(f in r.legs for f in bad["fixture_id"]):
+            execute("DELETE FROM coupons WHERE id=:i", {"i": r.id})
+    for f in bad["fixture_id"]:
+        for t in ("predictions", "special_predictions", "odds_snapshots", "fixtures"):
+            execute(f"DELETE FROM {t} WHERE fixture_id=:f", {"f": f})
+    log.info("Gençlik/rezerv maçı temizlendi: %d", len(bad))
+    return len(bad)

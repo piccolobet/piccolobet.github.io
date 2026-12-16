@@ -232,6 +232,8 @@ def run(day: str | None = None):
     from src.fetch.collect import settle_collect
     step("Veri toplanan liglerin sonuçları", settle_collect)
     res = step("Bülten ve oranlar", lambda: fetch_today(day))      # 3) + 4)
+    from src.fetch.fixtures import purge_youth
+    step("Gençlik maçlarını ayıklama", purge_youth)
     if res is not None and res[0].empty:
         notes.append("Bültende bugün için henüz başlamamış maç kalmadı ya da maç bulunamadı; liste günün daha önceki verisiyle gösteriliyor.")
     out = step("Tahmin", lambda: predict_day(day, notes))          # 5)
@@ -277,7 +279,9 @@ def refresh(day: str | None = None):
     from src.fetch.results import settle_predictions
     from src.report import site
     from src.fetch import editor
-    for name, fn in (("Geçmiş veri", update_history), ("Sonuçlar", settle_predictions), ("Veri toplama", settle_collect),
+    from src.fetch.fixtures import purge_youth
+    for name, fn in (("Gençlik maçları", purge_youth), ("Geçmiş veri", update_history), ("Sonuçlar", settle_predictions),
+                     ("Veri toplama", settle_collect),
                      ("Editör seçimleri", editor.sync)):
         try:
             fn()
