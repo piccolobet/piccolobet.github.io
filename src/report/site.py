@@ -407,7 +407,7 @@ def coupons_html(day: str, compact: bool = False) -> str:
     from src import coupons as C
     df = C.load(day)
     if df.empty:
-        return "<p class='muted'>Bu gün için kupon yok (uygun maç / oran bulunamadı).</p>"
+        return "<p class='muted'>Bu gün için kupon yok: Banko kuralına uyan ya da kupon kuralını karşılayan seçim çıkmadı (veri yoksa / güven yoksa kupon da yok).</p>"
     out = []
     if not compact:
         out.append("<p class='lead'>Modelin en güvendiği tahminlerden kurulan günün kuponları. Yalnızca başlamamış maçlar kullanılır; "
@@ -423,6 +423,8 @@ def coupons_html(day: str, compact: bool = False) -> str:
         p = r.est_prob
         ptxt = _p(p) if p >= 0.1 else _p1(p)
         title = C.TYPES.get(r.type, r.type)
+        if r.type == "guvenli" and str(r.date) < "2026-12-16":   # o gün eski kuralla kurulmuştu
+            title = "🛡️ 1.50 Kuponu <small class='muted'>(eski kural)</small>"
         if r.type == "surpriz" and len(legs) < 6:
             title = f"🎲 Sürpriz {len(legs)} Maç — sistem 3-{len(legs)} <small class='muted'>(bugün yeterli maç yok)</small>"
         if r.type == "surpriz":
