@@ -26,7 +26,11 @@ def spread(df: pd.DataFrame) -> pd.Series:
 
 def mask(df: pd.DataFrame) -> pd.Series:
     c = cfg()
-    return (df["prob"] >= c["min_prob"]) & (spread(df) <= c["max_spread"]) & (~df["market"].isin(c["exclude"]))
+    m = (df["prob"] >= c["min_prob"]) & (spread(df) <= c["max_spread"]) & (~df["market"].isin(c["exclude"]))
+    if "league" in df:   # kupa maçları banko olmaz (kadro rotasyonu; kural lig maçlarında doğrulandı)
+        from src.leagues import is_cup
+        m &= ~df["league"].map(is_cup).fillna(False).astype(bool)
+    return m
 
 
 def backtest_stats(pk: pd.DataFrame, split: str = "2025-07-01") -> dict:

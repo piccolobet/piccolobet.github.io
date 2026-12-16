@@ -50,3 +50,8 @@ def active_leagues(cfg: dict) -> list[str]:
     except Exception:
         pass
     return out
+
+
+def is_cup(league) -> bool:
+    """Yurt içi kupa (ör. 'İngiltere Lig Kupası', 'İspanya Kral Kupası'): lig modeli yok, olasılık oranlardan."""
+    return bool(league) and "kupa" in league.replace("İ", "i").lower()

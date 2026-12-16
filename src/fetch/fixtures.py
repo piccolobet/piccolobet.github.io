@@ -42,7 +42,7 @@ HTFT_ORDER = ["1/1", "1/X", "1/2", "X/1", "X/X", "X/2", "2/1", "2/X", "2/2"]
 SCORE_ORDER = [(1, 0), (2, 0), (2, 1), (3, 0), (3, 1), (3, 2), (4, 0), (4, 1), (4, 2), (4, 3), (5, 0), (5, 1),
                (0, 0), (1, 1), (2, 2), (3, 3), (0, 1), (0, 2), (1, 2), (0, 3), (1, 3), (2, 3), (0, 4), (1, 4),
                (2, 4), (3, 4), (0, 5), (1, 5)]
-EXCLUDE = ("kupa", "kadın", "kadin", "u19", "u21", "u23", "gençler", "genc", "playoff", "play-off", "serie c",
+EXCLUDE = ("kadın", "kadin", "u19", "u21", "u23", "gençler", "genc", "playoff", "play-off", "serie c",
            "özel", "ozel", "next gen", "rfef", "federasyon", "ulusal", "güney", "kuzey", "elit", "slb",
            "efl kupası", "hazırlık", "dostluk", "gelişim", "gelisim", "primavera", "u20", "u18", "u17", "rezerv",
            "3. federasyon")
@@ -96,8 +96,23 @@ def parse_bulletin(js: dict, day: str | None = None) -> tuple[pd.DataFrame, pd.D
         league = home = away = None
         ln = _lower_tr(lname)
         cand_lgs = [lg for lg in cfg["leagues"] if ln.startswith(COUNTRY_NAME.get(lg, "#"))]
+        cup = "kupa" in ln
+        if cup:   # yurt içi kupa: iki takım da o ülkedeki liglerimizden birinde (farklı liglerde olabilir) bulunmalı
+            if cand_lgs:
+                def _find(name):
+                    for strict in (True, False):
+                        hs = {matcher.match(lg, name, cutoff=0.85, strict=strict) for lg in cand_lgs}
+                        hs = {h for h in hs if h and any(h in teams.get(lg, []) for lg in cand_lgs)}
+                        if len(hs) == 1:
+                            return hs.pop()
+                    return None
+                h, a = _find(e["HN"]), _find(e["AN"])
+                if h and a:
+                    league, home, away = lname.strip(), h, a
+            if not league:
+                continue
         # 1) birebir/takma ad eşleşmesi; 2) yoksa benzerlik — yalnız tek bir lig uyuyorsa
-        for strict in (True, False):
+        for strict in (True, False) if not cup else ():
             hits = []
             for lg in cand_lgs:
                 h = matcher.match(lg, e["HN"], cutoff=0.85, strict=strict)
@@ -108,7 +123,7 @@ def parse_bulletin(js: dict, day: str | None = None) -> tuple[pd.DataFrame, pd.D
                 league, home, away = hits[0]
                 break
         collect = None
-        if not league:   # UEFA kupaları: bu sezonun katılımcılarıyla eşleştir (adlar Elo adları)
+        if not league and not cup:   # UEFA kupaları: bu sezonun katılımcılarıyla eşleştir (adlar Elo adları)
             from src.uefa import comp_for_nesine
             comp = comp_for_nesine(ln)
             if comp:
