@@ -55,3 +55,15 @@ def active_leagues(cfg: dict) -> list[str]:
 def is_cup(league) -> bool:
     """Yurt içi kupa (ör. 'İngiltere Lig Kupası', 'İspanya Kral Kupası'): lig modeli yok, olasılık oranlardan."""
     return bool(league) and "kupa" in league.replace("İ", "i").lower()
+
+
+# Yalnız piyasa (oran) tabanlı tahmin yapılan ligler: geçmiş verisi yok, lig modeli kurulamıyor.
+# Olasılık = Nesine oranları (marjsız) + benzer-oran geçmişi; banko / kupon dışı. Sonuçlar Nesine'den.
+MARKET_ONLY_LEAGUES = {
+    "Hollanda 1. Lig": {"nesine": ["hollanda 1. lig"]},   # Eerste Divisie (kullanıcı isteği 16 Ara 2026)
+}
+
+
+def is_market_only(league) -> bool:
+    """Kupa veya piyasa-tabanlı lig: lig modeli ve özel bahis yok, banko/kupon dışı."""
+    return is_cup(league) or league in MARKET_ONLY_LEAGUES

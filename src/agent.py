@@ -77,9 +77,9 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     started = fx["kickoff_utc"].fillna("") <= now_utc
     if started.any():
         log.info("Başlamış %d maçın tahmini donduruldu", int(started.sum()))
-    from src.leagues import active_leagues, is_cup
+    from src.leagues import active_leagues, is_cup, is_market_only
     from src.uefa import COMPS as UEFA_COMPS
-    cup_m = fx["league"].map(is_cup)   # yurt içi kupalar: iki takım da liglerimizden (bülten eşleştirmesinde kontrol edildi)
+    cup_m = fx["league"].map(is_market_only)   # kupalar + piyasa tabanlı ligler (Hollanda 1. Lig): oranla tahmin
     fx = fx[~started & (fx["league"].isin(active_leagues(cfg) + list(UEFA_COMPS)) | cup_m)]   # yeterli veriye ulaşmamış toplanan ligler girmez
     if fx.empty:
         return pd.DataFrame(), 0
@@ -93,7 +93,6 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     recent = mt[mt["date"] >= (pd.Timestamp(day) - pd.Timedelta(days=365)).strftime("%Y-%m-%d")]
     cnt = pd.concat([recent[["league", "home"]].rename(columns={"home": "t"}),
                      recent[["league", "away"]].rename(columns={"away": "t"})]).value_counts()
-    cnt_any = pd.concat([recent["home"], recent["away"]]).value_counts()   # kupa: takımın herhangi bir ligimizdeki maçları
     ok = []
     uefa_model = None
     if fx["league"].isin(UEFA_COMPS).any():
@@ -111,8 +110,10 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
                 execute("UPDATE fixtures SET veri_notu=NULL WHERE fixture_id=:f", {"f": f.fixture_id})
                 ok.append(f.fixture_id)
             continue
-        if is_cup(f.league):
-            nh, na = int(cnt_any.get(f.home_fd, 0)), int(cnt_any.get(f.away_fd, 0))
+        if is_market_only(f.league):   # kullanıcı isteği: kupa / piyasa ligi maçlarına takım verisi olmasa da tahmin
+            execute("UPDATE fixtures SET veri_notu=NULL WHERE fixture_id=:f", {"f": f.fixture_id})
+            ok.append(f.fixture_id)
+            continue
         else:
             nh, na = int(cnt.get((f.league, f.home_fd), 0)), int(cnt.get((f.league, f.away_fd), 0))
         if nh < min_n or na < min_n:
@@ -138,7 +139,7 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
         dcs[comp] = uefa_model
     rows = []
     for f in fx.itertuples():
-        if f.league not in dcs and not is_cup(f.league):   # veri yoksa tahmin yok (kupa: lig modeli yok, oranlardan)
+        if f.league not in dcs and not is_market_only(f.league):   # veri yoksa tahmin yok (kupa: lig modeli yok, oranlardan)
             execute("UPDATE fixtures SET veri_notu=:w WHERE fixture_id=:f",
                     {"w": "yetersiz veri: ligin son dönem maç geçmişi yetersiz", "f": f.fixture_id})
             continue
@@ -160,7 +161,7 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
         return df, len(fx)
     # UEFA: birleştirme ağırlıkları yurt içi Dixon-Coles için öğrenildi; Elo modeliyle test edilmedi.
     # Bu yüzden UEFA'da ensemble'a Elo yerine piyasa olasılığı verilir (nötr); Elo yalnız uyum/Banko kontrolünde kalır.
-    is_uefa = df["league"].isin(UEFA_COMPS) | df["league"].map(is_cup)   # kupa da: kadro rotasyonu, lig modeli yok
+    is_uefa = df["league"].isin(UEFA_COMPS) | df["league"].map(is_market_only)   # kupa da: kadro rotasyonu, lig modeli yok
     ens_in = df.copy()
     ens_in.loc[is_uefa, "p_dc"] = ens_in.loc[is_uefa, "p_odds"]
     df["prob"] = ens.predict(ens_in).to_numpy() if ens is not None else df["p_odds"]
@@ -169,7 +170,7 @@ def predict_day(day: str, notes: list[str]) -> tuple[pd.DataFrame, int]:
     df["agreement"] = [agreement(a, b, c) for a, b, c in zip(df["p_dc"], df["p_odds"], df["p_sim"])]
     try:
         from src.models import specials_live
-        df.attrs["specials"] = specials_live.compute(fx[~fx["league"].map(is_cup)], mt, open_o, cur_o, dcs, cfg)   # kupada özel bahis yok
+        df.attrs["specials"] = specials_live.compute(fx[~fx["league"].map(is_market_only)], mt, open_o, cur_o, dcs, cfg)   # kupada özel bahis yok
     except Exception as e:
         log.error("Özel bahisler hesaplanamadı: %s\n%s", e, traceback.format_exc())
         notes.append("Özel bahisler (korner / iki yarı KG / 6+ gol) hesaplanamadı.")

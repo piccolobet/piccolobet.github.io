@@ -97,7 +97,12 @@ def parse_bulletin(js: dict, day: str | None = None) -> tuple[pd.DataFrame, pd.D
         ln = _lower_tr(lname)
         cand_lgs = [lg for lg in cfg["leagues"] if ln.startswith(COUNTRY_NAME.get(lg, "#"))]
         cup = "kupa" in ln
-        if cup:   # yurt içi kupa: iki takım da o ülkedeki liglerimizden birinde (farklı liglerde olabilir) bulunmalı
+        from src.leagues import MARKET_ONLY_LEAGUES
+        mo = next((k for k, v in MARKET_ONLY_LEAGUES.items() if any(ln.startswith(x) for x in v["nesine"])), None)
+        if mo:   # piyasa tabanlı lig (ör. Hollanda 1. Lig): Nesine adlarıyla
+            cup, cand_lgs = True, []
+            league, home, away = mo, e["HN"], e["AN"]
+        if cup and not mo:   # yurt içi kupa: iki takım da o ülkedeki liglerimizden birinde (farklı liglerde olabilir) bulunmalı
             if cand_lgs:
                 def _find(name):
                     for strict in (True, False):
@@ -106,9 +111,9 @@ def parse_bulletin(js: dict, day: str | None = None) -> tuple[pd.DataFrame, pd.D
                         if len(hs) == 1:
                             return hs.pop()
                     return None
-                h, a = _find(e["HN"]), _find(e["AN"])
-                if h and a:
-                    league, home, away = lname.strip(), h, a
+                # takımı liglerimizde bulunursa o ad (geçmiş verisi kullanılır), bulunmazsa Nesine adı;
+                # tahmin yine yapılır (piyasa tabanlı) — kullanıcı isteği: kupa maçlarının hepsi
+                league, home, away = lname.strip(), _find(e["HN"]) or e["HN"], _find(e["AN"]) or e["AN"]
             if not league:
                 continue
         # 1) birebir/takma ad eşleşmesi; 2) yoksa benzerlik — yalnız tek bir lig uyuyorsa

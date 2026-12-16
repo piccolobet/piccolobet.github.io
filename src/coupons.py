@@ -66,6 +66,8 @@ def pool(day: str, now_utc: str | None = None, require_odds: bool = True) -> pd.
                        WHERE f.date=:d""", eng, params={"d": day})
     d = pd.concat([p, s], ignore_index=True)
     d = d[d["kickoff_utc"] > now_utc]
+    from src.leagues import is_market_only
+    d = d[~d["league"].map(is_market_only).fillna(False).astype(bool)]   # kupa / piyasa ligi maçları kupona girmez
     if require_odds:
         d = d[d["odds"].notna() & (d["odds"] > 1.01)]
     m = d[["p_dc", "p_odds", "p_sim"]]

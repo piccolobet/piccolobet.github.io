@@ -24,6 +24,12 @@ def base_rows(league: str, home: str, away: str, odds: dict, markets: list[Marke
     """Her market x seçenek için: p_dc, p_odds, p_sim, sim_n, fair_odds, offered_odds."""
     if "MS" not in odds:
         return []
+    ms = odds["MS"]
+    if len(ms) == 2:   # çok düşük favori oranı (≤1.01) bültende kaydedilmez: kalanı ~%6 marjla tamamla
+        miss = ({"1", "X", "2"} - set(ms)).pop()
+        odds = {**odds, "MS": {**ms, miss: 1 / max(0.02, 1.06 - sum(1 / v for v in ms.values()))}}
+    elif len(ms) < 2:
+        return []
     mm = market_matrix(odds)
     p_odds = implied_probs({k: v for k, v in odds.items() if k != "CS"}, markets, mm)
     dc_m = dc.predict_matrix(home, away) if dc is not None else None

@@ -28,8 +28,8 @@ def mask(df: pd.DataFrame) -> pd.Series:
     c = cfg()
     m = (df["prob"] >= c["min_prob"]) & (spread(df) <= c["max_spread"]) & (~df["market"].isin(c["exclude"]))
     if "league" in df:   # kupa maçları banko olmaz (kadro rotasyonu; kural lig maçlarında doğrulandı)
-        from src.leagues import is_cup
-        m &= ~df["league"].map(is_cup).fillna(False).astype(bool)
+        from src.leagues import is_market_only
+        m &= ~df["league"].map(is_market_only).fillna(False).astype(bool)
     return m
 
 
